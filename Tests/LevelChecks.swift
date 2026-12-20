@@ -92,18 +92,26 @@ enum LevelChecks {
         precondition(!LevelAccessStatus.isLegacyPurchase(originalBuild: "1001"))
         precondition(!LevelAccessStatus.isLegacyPurchase(originalBuild: "unknown"))
 
-        precondition(LevelAccessStatus.resolve(
+        let activeTrial = LevelAccessStatus.resolve(
             hasFullAccess: false, originalPaidPurchase: false, trialStart: start,
             appVerified: true, now: end.addingTimeInterval(-1)
-        ) == .trial(until: end))
-        precondition(LevelAccessStatus.resolve(
-            hasFullAccess: false, originalPaidPurchase: false, trialStart: start,
-            appVerified: true, now: end
-        ) == .expired)
-        precondition(LevelAccessStatus.resolve(
+        )
+        precondition(activeTrial == .trial(until: end) && activeTrial.allowsMeasurements)
+
+        // A restored trial uses the same purchase date, even if the app transaction is unavailable.
+        for appVerified in [false, true] {
+            let expiredTrial = LevelAccessStatus.resolve(
+                hasFullAccess: false, originalPaidPurchase: false, trialStart: start,
+                appVerified: appVerified, now: end
+            )
+            precondition(expiredTrial == .expired && !expiredTrial.allowsMeasurements)
+        }
+
+        let boughtAfterExpiry = LevelAccessStatus.resolve(
             hasFullAccess: true, originalPaidPurchase: false, trialStart: start,
             appVerified: false, now: end
-        ) == .unlocked)
+        )
+        precondition(boughtAfterExpiry == .unlocked && boughtAfterExpiry.allowsMeasurements)
         precondition(LevelAccessStatus.resolve(
             hasFullAccess: false, originalPaidPurchase: true, trialStart: nil,
             appVerified: true, now: end

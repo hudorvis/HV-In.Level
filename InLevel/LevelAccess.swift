@@ -150,11 +150,23 @@ final class LevelAccess: ObservableObject {
         defer { isBusy = false }
         do {
             try await AppStore.sync()
-            if status == .unavailable { _ = try? await AppTransaction.refresh() }
             await refresh()
+            if status == .unavailable {
+                _ = try? await AppTransaction.refresh()
+                await refresh()
+            }
             await loadProducts()
-            if status == .ready, message == nil {
-                message = "No previous In.Level purchase or trial was found."
+            if message == nil {
+                switch status {
+                case .ready:
+                    message = "No previous In.Level purchase or trial was found."
+                case .expired:
+                    message = "Your trial was restored and has already ended."
+                case .unavailable:
+                    message = "In.Level access couldn’t be verified. Check your App Store connection and try again."
+                default:
+                    break
+                }
             }
         } catch {
             message = "The App Store could not restore purchases. Please try again."
@@ -203,23 +215,30 @@ struct LevelPurchaseView: View {
 
     private var actions: some View {
         VStack(spacing: 14) {
-            if let full = access.fullProduct, access.status != .unavailable {
-                Text("Full access is a one-time purchase of \(full.displayPrice). The trial never charges automatically.")
-                    .foregroundStyle(.secondary)
-                if access.status == .ready, let trial = access.trialProduct {
+            if access.status == .ready || access.status == .expired {
+                if let full = access.fullProduct {
+                    Text("Full access is a one-time purchase of \(full.displayPrice). The trial never charges automatically.")
+                        .foregroundStyle(.secondary)
+                } else if !access.isBusy {
+                    Text("The purchase price is unavailable. Use Retry App Store to load it.")
+                        .foregroundStyle(.secondary)
+                }
+                if access.status == .ready, let trial = access.trialProduct, access.fullProduct != nil {
                     Button("Start 14-day Trial") { Task { await access.purchase(trial) } }
                         .buttonStyle(.borderedProminent)
                         .tint(PaletteChoice.yellowGreen.left)
                         .foregroundStyle(.black)
                 }
-                Button("Unlock In.Level · \(full.displayPrice)") {
+                Button("Purchase App") {
+                    guard let full = access.fullProduct else { return }
                     Task { await access.purchase(full) }
                 }
                 .buttonStyle(.bordered)
+                .disabled(access.fullProduct == nil)
             }
-            Button("Restore Purchases") { Task { await access.restore() } }
-            if access.fullProduct == nil || access.status == .unavailable ||
-                (access.status == .ready && access.trialProduct == nil) {
+            Button("Restore Purchase") { Task { await access.restore() } }
+            if access.status == .expired || access.status == .unavailable ||
+                access.fullProduct == nil || access.trialProduct == nil {
                 Button("Retry App Store") { Task { await access.retry() } }
             }
             if access.isBusy { ProgressView() }
