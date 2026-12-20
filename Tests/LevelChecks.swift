@@ -16,6 +16,7 @@ enum LevelChecks {
         precondition(abs((actual ?? .infinity) - expected) < 1e-8, "Unexpected value at line " + String(line))
     }
     static func main() {
+        checkAccessPolicy()
         let name = "inlevel.tests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
@@ -79,6 +80,41 @@ enum LevelChecks {
         precondition(clearedReference.reference == nil && clearedReference.legacy.isEmpty)
         precondition(clearedReference.zeros == recalibrated.zeros)
 
-        print("Level and Match regression checks passed.")
+        print("Level, Match and purchase access regression checks passed.")
+    }
+    static func checkAccessPolicy() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let end = start.addingTimeInterval(14 * 24 * 60 * 60)
+
+        precondition(LevelAccessStatus.isLegacyPurchase(originalBuild: "7"))
+        precondition(LevelAccessStatus.isLegacyPurchase(originalBuild: "999.1"))
+        precondition(!LevelAccessStatus.isLegacyPurchase(originalBuild: "1000"))
+        precondition(!LevelAccessStatus.isLegacyPurchase(originalBuild: "1001"))
+        precondition(!LevelAccessStatus.isLegacyPurchase(originalBuild: "unknown"))
+
+        precondition(LevelAccessStatus.resolve(
+            hasFullAccess: false, originalPaidPurchase: false, trialStart: start,
+            appVerified: true, now: end.addingTimeInterval(-1)
+        ) == .trial(until: end))
+        precondition(LevelAccessStatus.resolve(
+            hasFullAccess: false, originalPaidPurchase: false, trialStart: start,
+            appVerified: true, now: end
+        ) == .expired)
+        precondition(LevelAccessStatus.resolve(
+            hasFullAccess: true, originalPaidPurchase: false, trialStart: start,
+            appVerified: false, now: end
+        ) == .unlocked)
+        precondition(LevelAccessStatus.resolve(
+            hasFullAccess: false, originalPaidPurchase: true, trialStart: nil,
+            appVerified: true, now: end
+        ) == .unlocked)
+        precondition(LevelAccessStatus.resolve(
+            hasFullAccess: false, originalPaidPurchase: false, trialStart: nil,
+            appVerified: true, now: end
+        ) == .ready)
+        precondition(LevelAccessStatus.resolve(
+            hasFullAccess: false, originalPaidPurchase: false, trialStart: nil,
+            appVerified: false, now: end
+        ) == .unavailable)
     }
 }

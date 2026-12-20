@@ -7,10 +7,10 @@ In.Level is a universal SwiftUI level, slope and angle-matching tool for iPhone 
 - Xcode project: `InLevel.xcodeproj`
 - Shared scheme: `InLevel`
 - Deployment target: iOS/iPadOS 17.0
-- App Store version: `1.1`
-- Revision: `In.Level v26.11.28.03`
+- App Store version: `1.2`
+- Revision: `In.Level v26.12.20.01`
 
-The app uses Core Motion only. It has no external packages, network calls, analytics or advertising.
+The app uses Core Motion for measurements and StoreKit for purchase access. It has no external SDKs, analytics or advertising.
 
 
 Codemagic note: this revision reuses the existing team Apple Developer Portal/App Store Connect integration named `In.Sync`. The app is routed to the In.Level App Store Connect record by the signed bundle identifier `au.h-v.in.level`.
@@ -22,6 +22,19 @@ Calibrate stores a Level zero for the current face or edge. Reset in Level resto
 For a flat transfer, point the same end of the phone in the same direction on both surfaces. The scope compares both tilt axes. Flat error is the angular separation of the two gravity vectors. On an edge, the signed error measures rotation about the captured edge axis. Match shows the saved target as a dashed ring and the live reading as a filled bubble. MATCHED uses the existing 0.05° tolerance and the number shows the measured residual to three decimals.
 
 Slope is 100 times the tangent of the displayed angle. In Match this is the slope corresponding to the angular error. Tap the instrument or the area around it to enter full screen. Tap again to bring back the controls.
+
+## App Store purchases
+
+Version 1.2 uses two non-consumable products:
+
+| Product | Product ID | Pricing |
+| --- | --- | --- |
+| 14-day Trial | `au.h-v.in.level.trial` | Free (Tier 0) |
+| Full Access | `au.h-v.in.level.full` | Set the one-time price in App Store Connect |
+
+The free trial starts when StoreKit confirms the trial transaction and runs for 14 days from its original purchase date. Restore Purchases uses the same date and also restores a permanent unlock. Production app acquisitions with original build numbers below 1000 retain full access. Keep this boundary fixed in future versions. The first release under the free-download model starts the new build-number range at 1000.
+
+Submit both products with version 1.2 on the existing app record. Coordinate the download price change to Free with the public release of the approved update. Test the two purchases, restore after reinstall, and the paid-user upgrade path before release.
 
 ## Build
 

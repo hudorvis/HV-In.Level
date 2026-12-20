@@ -186,3 +186,44 @@ final class LevelSettings {
         legacy.removeAll()
     }
 }
+
+enum LevelAccessStatus: Equatable {
+    case checking
+    case unavailable
+    case ready
+    case trial(until: Date)
+    case expired
+    case unlocked
+
+    var allowsMeasurements: Bool {
+        switch self {
+        case .trial, .unlocked: true
+        default: false
+        }
+    }
+
+    // This is the first build number reserved for the free-download model.
+    static let firstTrialBuild = 1000
+    static let trialDuration: TimeInterval = 14 * 24 * 60 * 60
+
+    static func isLegacyPurchase(originalBuild: String) -> Bool {
+        guard let component = originalBuild.split(separator: ".").first,
+              let build = Int(component), build > 0 else { return false }
+        return build < firstTrialBuild
+    }
+
+    static func resolve(
+        hasFullAccess: Bool,
+        originalPaidPurchase: Bool,
+        trialStart: Date?,
+        appVerified: Bool,
+        now: Date
+    ) -> Self {
+        if hasFullAccess || originalPaidPurchase { return .unlocked }
+        if let trialStart {
+            let expiration = trialStart.addingTimeInterval(trialDuration)
+            return now < expiration ? .trial(until: expiration) : .expired
+        }
+        return appVerified ? .ready : .unavailable
+    }
+}

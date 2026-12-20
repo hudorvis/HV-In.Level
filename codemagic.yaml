@@ -19,13 +19,13 @@ workflows:
       - name: Confirm In.Level source revision
         script: |
           set -e
-          echo "Expected revision: In.Level v26.11.28.03"
+          echo "Expected revision: In.Level v26.12.20.01"
           test -f "$CM_BUILD_DIR/InLevel/ContentView.swift"
           test -f "$CM_BUILD_DIR/InLevel/PrivacyInfo.xcprivacy"
           test -d "$CM_BUILD_DIR/InLevel.xcodeproj"
           grep -q "au.h-v.in.level" "$CM_BUILD_DIR/InLevel.xcodeproj/project.pbxproj"
           echo "In.Level source revision confirmed."
-      - name: Check measurements and saved settings
+      - name: Check measurements, saved settings and purchase access
         script: |
           set -eu
           cd "$CM_BUILD_DIR"
@@ -36,7 +36,10 @@ workflows:
       - name: Assign Codemagic build number
         script: |
           cd "$CM_BUILD_DIR"
-          agvtool new-version -all "$BUILD_NUMBER"
+          SOURCE_BUILD="$(agvtool what-version -terse)"
+          # The source build is the start of the new numbering range. Add the
+          # Codemagic sequence so retries use a fresh number in that range.
+          agvtool new-version -all "$((SOURCE_BUILD + BUILD_NUMBER))"
       - name: Build signed In.Level IPA
         script: |
           xcode-project build-ipa \
