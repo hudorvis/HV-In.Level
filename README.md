@@ -7,8 +7,8 @@ In.Level is a universal SwiftUI level, slope and angle-matching tool for iPhone 
 - Xcode project: `InLevel.xcodeproj`
 - Shared scheme: `InLevel`
 - Deployment target: iOS/iPadOS 17.0
-- App Store version: `1.2`
-- Revision: `In.Level v26.12.20.02`
+- App Store version: `1.2.1`
+- Revision: `In.Level v26.12.21.01`
 
 The app uses Core Motion for measurements and StoreKit for purchase access. It has no external SDKs, analytics or advertising.
 
@@ -34,7 +34,7 @@ Version 1.2 uses two non-consumable products:
 
 The free trial starts when StoreKit confirms the trial transaction and runs for 14 days from its original purchase date. Restore Purchase uses the same date and also restores a permanent unlock. Production app acquisitions with original build numbers below 1000 retain full access. Keep this boundary fixed in future versions. The first release under the free-download model starts the new build-number range at 1000.
 
-Submit both products with version 1.2 on the existing app record. Coordinate the download price change to Free with the public release of the approved update. Test the two purchases, restore after reinstall, and the paid-user upgrade path before release.
+Submit both products with the app update on the existing app record if they haven’t been approved. Confirm both products are available in the target storefront before releasing the free-download update. Coordinate the download price change to Free with the public release of the approved update. Test the two purchases, restore after reinstall, and the paid-user upgrade path before release.
 
 ## Build
 

@@ -32,7 +32,8 @@ struct InLevelApp: App {
                 LevelPurchaseView(access: access)
             }
         }
-        .task { await access.retry() }
+        .task { await access.refresh() }
+        .task { await access.loadProducts() }
         .task { await access.observePurchases() }
         .task(id: access.status) { await access.monitorExpiration(for: access.status) }
         .task(id: phase) {
