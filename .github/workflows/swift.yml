@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      screenshots:
+        description: Capture and upload App Store screenshots
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check measurements and saved settings
+      - name: Check measurements, saved settings and purchase access
         run: |
           xcrun --sdk macosx swiftc \
             InLevel/Models.swift InLevel/LevelMath.swift Tests/LevelChecks.swift \
@@ -33,10 +38,12 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       - name: Capture App Store screenshots
+        if: github.event_name == 'workflow_dispatch' && inputs.screenshots
         timeout-minutes: 35
         run: bash scripts/capture-app-store-screenshots.sh "$RUNNER_TEMP/InLevelScreenshots"
 
       - name: Upload App Store screenshots
+        if: github.event_name == 'workflow_dispatch' && inputs.screenshots
         uses: actions/upload-artifact@v4
         with:
           name: In.Level-App-Store-Screenshots

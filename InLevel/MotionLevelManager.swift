@@ -44,7 +44,10 @@ final class MotionLevelManager: ObservableObject {
                 guard let self, session == self.generation else { return }
                 guard let motion else { self.sample = nil; return }
                 let g = motion.gravity
-                self.sample = self.filter.update(Gravity(x: g.x, y: g.y, z: g.z), at: motion.timestamp)
+                // A duplicate or out-of-order timestamp should not blank the dial.
+                if let next = self.filter.update(Gravity(x: g.x, y: g.y, z: g.z), at: motion.timestamp) {
+                    self.sample = next
+                }
             }
         }
     }

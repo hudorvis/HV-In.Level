@@ -3,18 +3,21 @@ import SwiftUI
 
 @MainActor
 final class LevelAccess: ObservableObject {
-    static let trialID = "au.h-v.in.level.trial"
-    static let fullID = "au.h-v.in.level.full"
-
     @Published private(set) var status: LevelAccessStatus = .checking
     @Published private(set) var trialProduct: Product?
     @Published private(set) var fullProduct: Product?
     @Published private(set) var isBusy = false
     @Published private(set) var isLoadingProducts = false
+    @Published private(set) var isChecking = false
     @Published private(set) var catalogMessage: String?
     @Published private(set) var message: String?
 
-    private var refreshGeneration = 0
+    var paymentsAllowed: Bool { AppStore.canMakePayments }
+
+    private var accessTask: Task<Void, Never>?
+    private var catalogTask: Task<Void, Never>?
+    private var accessTimeout: Task<Void, Never>?
+    private var catalogTimeout: Task<Void, Never>?
     private var latestObservedDate = Date.distantPast
 
     private var observedNow: Date {
@@ -22,57 +25,135 @@ final class LevelAccess: ObservableObject {
         return latestObservedDate
     }
 
+    func becameActive() {
+        // Apple authentication sheets also cause phase changes.
+        guard !isBusy else { return }
+        if !isChecking { checkAccess() }
+        if !status.allowsMeasurements && !isLoadingProducts { loadProducts() }
+    }
+
     func observePurchases() async {
         for await result in Transaction.updates {
-            guard case .verified(let transaction) = result,
-                  transaction.productType == .nonConsumable,
-                  [Self.trialID, Self.fullID].contains(transaction.productID)
-            else { continue }
-            await refresh()
-            await transaction.finish()
+            guard case .verified(let transaction) = result else { continue }
+            await deliver(transaction)
         }
     }
 
-    func refresh() async {
-        refreshGeneration += 1
-        let generation = refreshGeneration
-        var hasFullAccess = false
-        var trialStart: Date?
-        var signedTrialDate = Date.distantPast
-        for await result in Transaction.currentEntitlements {
-            guard case .verified(let transaction) = result,
-                  transaction.productType == .nonConsumable,
-                  transaction.revocationDate == nil else { continue }
-            switch transaction.productID {
-            case Self.fullID:
-                hasFullAccess = true
-            case Self.trialID:
-                // The restored transaction retains the original start date.
-                trialStart = min(trialStart ?? .distantFuture, transaction.originalPurchaseDate)
-                signedTrialDate = max(signedTrialDate, transaction.signedDate)
-            default:
-                break
+    private func deliver(_ transaction: StoreKit.Transaction) async {
+        guard let item = LevelProduct(rawValue: transaction.productID),
+              transaction.productType == .nonConsumable else { return }
+
+        let wasChecking = isChecking || status == .checking
+        // A snapshot that began before this event must not overwrite the result.
+        accessTask?.cancel()
+        accessTimeout?.cancel()
+        isChecking = false
+        message = nil
+        if transaction.revocationDate != nil {
+            // Re-evaluate other rights (including an original paid download).
+            if item == .full || status != .unlocked { status = .checking }
+            checkAccess()
+        } else {
+            latestObservedDate = max(latestObservedDate, transaction.signedDate)
+            status = status.delivering(item, originalDate: transaction.originalPurchaseDate, now: observedNow)
+            // A replayed trial may arrive before a permanent entitlement on launch.
+            if item == .trial && wasChecking && status != .unlocked {
+                checkAccess(verifiedTrial: transaction.originalPurchaseDate)
             }
         }
+        await transaction.finish()
+    }
 
-        var appVerified = false
-        var originalPaidPurchase = false
-        if !hasFullAccess, let result = try? await AppTransaction.shared,
-           case .verified(let app) = result {
-            appVerified = true
-            originalPaidPurchase = app.environment == .production &&
-                LevelAccessStatus.isLegacyPurchase(originalBuild: app.originalAppVersion)
+    // A slow StoreKit service must not leave the first launch spinner on screen
+    // indefinitely. A replacement check cancels the previous writer, even when
+    // an underlying StoreKit call is still waiting for a response.
+    private func checkAccess(afterRestore: Bool = false, verifiedTrial: Date? = nil) {
+        accessTask?.cancel()
+        accessTimeout?.cancel()
+        isChecking = true
+        accessTimeout = Task {
+            try? await Task.sleep(for: .seconds(15))
+            guard !Task.isCancelled else { return }
+            if !status.allowsMeasurements { status = .unavailable }
+            isChecking = false
+            message = "Checking access is taking longer than usual. You can retry or restore your purchase."
         }
+        accessTask = Task {
+            guard !Task.isCancelled else { return }
+            var trialStart = verifiedTrial
+            var signedDate = Date.distantPast
+            var unverified = false
+            for await result in Transaction.currentEntitlements {
+                guard !Task.isCancelled else { return }
+                guard case .verified(let transaction) = result else {
+                    unverified = true
+                    continue
+                }
+                guard transaction.productType == .nonConsumable,
+                      transaction.revocationDate == nil,
+                      let item = LevelProduct(rawValue: transaction.productID) else { continue }
+                if item == .full {
+                    apply(.unlocked, afterRestore: afterRestore)
+                    return
+                }
+                trialStart = min(trialStart ?? .distantFuture, transaction.originalPurchaseDate)
+                signedDate = max(signedDate, transaction.signedDate)
+            }
+            guard !Task.isCancelled else { return }
+            latestObservedDate = max(latestObservedDate, signedDate)
 
-        guard generation == refreshGeneration, !Task.isCancelled else { return }
-        latestObservedDate = max(latestObservedDate, signedTrialDate)
-        status = LevelAccessStatus.resolve(
-            hasFullAccess: hasFullAccess,
-            originalPaidPurchase: originalPaidPurchase,
-            trialStart: trialStart,
-            appVerified: appVerified,
-            now: observedNow
-        )
+            // A verified active trial can be used even if the original app
+            // receipt is slow. Still check for an older paid download.
+            if let start = trialStart, start.addingTimeInterval(LevelAccessStatus.trialDuration) > observedNow,
+               status != .unlocked {
+                status = .trial(until: start.addingTimeInterval(LevelAccessStatus.trialDuration))
+            }
+            var receipt = try? await AppTransaction.shared
+            guard !Task.isCancelled else { return }
+            if afterRestore, isChecking, !status.allowsMeasurements, !Self.isVerified(receipt) {
+                receipt = try? await AppTransaction.refresh()
+            }
+            guard !Task.isCancelled else { return }
+            var legacy = false
+            if case .verified(let app)? = receipt {
+                legacy = app.environment == .production &&
+                    LevelAccessStatus.isLegacyPurchase(originalBuild: app.originalAppVersion)
+            }
+            var resolved = LevelAccessStatus.resolve(
+                hasFullAccess: false, originalPaidPurchase: legacy, trialStart: trialStart,
+                appVerified: Self.isVerified(receipt), now: observedNow
+            )
+            if unverified && !resolved.allowsMeasurements { resolved = .unavailable }
+            apply(resolved, afterRestore: afterRestore)
+        }
+    }
+
+    private static func isVerified(_ result: VerificationResult<AppTransaction>?) -> Bool {
+        if case .verified? = result { return true }
+        return false
+    }
+
+    private func apply(_ result: LevelAccessStatus, afterRestore: Bool) {
+        accessTimeout?.cancel()
+        if !isChecking { message = nil }
+        isChecking = false
+        status = result
+        if result.allowsMeasurements {
+            message = nil
+            return
+        }
+        if fullProduct == nil && !isLoadingProducts && catalogMessage == nil { loadProducts() }
+        guard afterRestore else { return }
+        switch result {
+        case .ready:
+            message = "No previous In.Level purchase or trial was found for this App Store account."
+        case .expired:
+            message = "Your trial was restored and has already ended."
+        case .unavailable:
+            message = "In.Level access couldn’t be verified. Check your App Store connection and try again."
+        default:
+            break
+        }
     }
 
     func monitorExpiration(for status: LevelAccessStatus) async {
@@ -80,7 +161,10 @@ final class LevelAccess: ObservableObject {
         while !Task.isCancelled {
             let remaining = expiration.timeIntervalSince(observedNow)
             if remaining <= 0 {
-                if self.status == status { self.status = .expired }
+                if self.status == status {
+                    self.status = .expired
+                    loadProducts()
+                }
                 return
             }
             do {
@@ -91,61 +175,77 @@ final class LevelAccess: ObservableObject {
         }
     }
 
-    func loadProducts() async {
-        guard !isLoadingProducts else { return }
+    private func loadProducts() {
+        catalogTask?.cancel()
+        catalogTimeout?.cancel()
         isLoadingProducts = true
         catalogMessage = nil
-        defer { isLoadingProducts = false }
-
-        do {
-            let products = try await Product.products(for: [Self.trialID, Self.fullID])
-            trialProduct = products.first { $0.id == Self.trialID && $0.type == .nonConsumable && $0.price == .zero }
-            fullProduct = products.first { $0.id == Self.fullID && $0.type == .nonConsumable }
-
-            if fullProduct == nil {
-                catalogMessage = "The App Store hasn’t made Full Access available. Retry App Store to check again."
-            } else if trialProduct == nil {
-                catalogMessage = "The App Store hasn’t made the free trial available. You can still purchase full access."
-            }
-        } catch {
+        trialProduct = nil
+        fullProduct = nil
+        catalogTimeout = Task {
+            try? await Task.sleep(for: .seconds(15))
             guard !Task.isCancelled else { return }
-            catalogMessage = "The App Store prices couldn’t be loaded. Please try again."
+            isLoadingProducts = false
+            catalogMessage = "The App Store is taking longer than usual to return prices. Try again or restore a purchase."
         }
-    }
-
-    func retry() async {
-        guard !isBusy else { return }
-        isBusy = true
-        message = nil
-        defer { isBusy = false }
-        async let pricing: Void = loadProducts()
-        await refresh()
-        await pricing
-    }
-
-    func purchaseFullAccess() async {
-        guard !isBusy else { return }
-        if status == .unavailable || fullProduct == nil {
-            await retry()
-        }
-        guard status == .ready || status == .expired else {
-            if status == .unavailable {
-                message = "Your App Store access couldn’t be verified. Try Restore Purchase or Retry App Store."
+        catalogTask = Task {
+            guard !Task.isCancelled else { return }
+            do {
+                let products = try await Product.products(for: LevelProduct.allCases.map(\.rawValue))
+                guard !Task.isCancelled else { return }
+                func valid(_ item: LevelProduct) -> Product? {
+                    products.first {
+                        $0.id == item.rawValue &&
+                        item.accepts(price: $0.price, nonConsumable: $0.type == .nonConsumable)
+                    }
+                }
+                trialProduct = valid(.trial)
+                fullProduct = valid(.full)
+                catalogMessage = nil
+                if fullProduct == nil {
+                    catalogMessage = "The App Store hasn’t returned a valid one-time price for In.Level. Retry App Store or restore an existing purchase."
+                } else if trialProduct == nil {
+                    catalogMessage = "The free trial is unavailable from the App Store. You can still buy full access."
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                catalogMessage = "The App Store prices couldn’t be loaded. Check your connection and retry."
             }
+            catalogTimeout?.cancel()
+            isLoadingProducts = false
+        }
+    }
+
+    func retry() {
+        guard !isBusy else { return }
+        message = nil
+        checkAccess()
+        loadProducts()
+    }
+
+    func purchase(_ item: LevelProduct) async {
+        guard !isBusy, !isChecking else { return }
+        guard status.canBuyFull else {
+            if status == .unavailable { retry() }
             return
         }
-        guard let fullProduct else { return }
-        await purchase(fullProduct)
-    }
-
-    func purchase(_ product: Product) async {
-        guard !isBusy, status == .ready || status == .expired else { return }
-        if product.id == Self.trialID {
-            guard status == .ready, product.price == .zero, fullProduct != nil else { return }
-        } else {
-            guard product.id == Self.fullID else { return }
+        guard paymentsAllowed else {
+            message = "In-app purchases are restricted on this device. Check Screen Time or device management settings."
+            return
         }
-
+        guard let fullProduct else {
+            // Show the actual price before requesting payment, including after a retry.
+            retry()
+            return
+        }
+        let product: Product
+        switch item {
+        case .trial:
+            guard status.offersTrial, let trialProduct else { return }
+            product = trialProduct
+        case .full:
+            product = fullProduct
+        }
         isBusy = true
         message = nil
         defer { isBusy = false }
@@ -155,11 +255,11 @@ final class LevelAccess: ObservableObject {
                 guard case .verified(let transaction) = result,
                       transaction.productID == product.id,
                       transaction.productType == .nonConsumable else {
-                    message = "The App Store purchase could not be verified."
+                    message = "The purchase couldn’t be verified. Use Restore Purchase to check your access."
+                    checkAccess()
                     return
                 }
-                await refresh()
-                await transaction.finish()
+                await deliver(transaction)
             case .pending:
                 message = "Waiting for App Store purchase approval."
             case .userCancelled:
@@ -179,23 +279,11 @@ final class LevelAccess: ObservableObject {
         defer { isBusy = false }
         do {
             try await AppStore.sync()
-            await refresh()
-            if status == .unavailable {
-                _ = try? await AppTransaction.refresh()
-                await refresh()
-            }
-            switch status {
-            case .ready:
-                message = "No previous In.Level purchase or trial was found for this App Store account."
-            case .expired:
-                message = "Your trial was restored and has already ended."
-            case .unavailable:
-                message = "In.Level access couldn’t be verified. Check your App Store connection and try again."
-            default:
-                break
-            }
+            checkAccess(afterRestore: true)
+            if fullProduct == nil && !isLoadingProducts { loadProducts() }
         } catch {
-            message = "The App Store could not restore purchases. Please try again."
+            message = "The App Store couldn’t sync. Checking purchases already available on this device."
+            checkAccess()
         }
     }
 }
@@ -245,34 +333,55 @@ struct LevelPurchaseView: View {
                 Text("Full access is a one-time purchase of \(full.displayPrice). The trial never charges automatically.")
                     .foregroundStyle(.secondary)
             }
-            if access.status == .ready {
+            if !access.paymentsAllowed {
+                Text("In-app purchases are restricted on this device. Check Screen Time or device management settings.")
+                    .font(.footnote)
+            }
+            if access.status.offersTrial {
                 Button("Start 14-day Trial") {
-                    guard let trial = access.trialProduct else { return }
-                    Task { await access.purchase(trial) }
+                    Task { await access.purchase(.trial) }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(PaletteChoice.yellowGreen.left)
                 .foregroundStyle(.black)
-                .disabled(access.trialProduct == nil || access.fullProduct == nil)
+                .disabled(!access.paymentsAllowed || access.isChecking || access.trialProduct == nil || access.fullProduct == nil)
             }
-            Button("Purchase App") { Task { await access.purchaseFullAccess() } }
+            Button("Purchase App") { Task { await access.purchase(.full) } }
                 .buttonStyle(.bordered)
-                .disabled(access.isLoadingProducts && access.fullProduct == nil)
+                .disabled(!access.paymentsAllowed || access.isChecking || access.isLoadingProducts)
             Button("Restore Purchase") { Task { await access.restore() } }
-            Button("Retry App Store") { Task { await access.retry() } }
-            if access.isBusy || access.isLoadingProducts { ProgressView() }
+            Button("Retry App Store") { access.retry() }
+            if access.isBusy || access.isChecking || access.isLoadingProducts {
+                ProgressView()
+                    .accessibilityLabel("Contacting the App Store")
+            }
             if let message = access.message {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             }
-            if let catalogMessage = access.catalogMessage,
-               access.fullProduct == nil || access.status == .ready {
+            if access.paymentsAllowed, let catalogMessage = access.catalogMessage,
+               access.fullProduct == nil || access.status.offersTrial {
                 Text(catalogMessage).font(.footnote).foregroundStyle(.secondary)
+                DisclosureGroup("App Store Details") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        productDetail(.full, product: access.fullProduct)
+                        if access.status.offersTrial { productDetail(.trial, product: access.trialProduct) }
+                    }
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.footnote)
+                .multilineTextAlignment(.leading)
             }
             Text(buildLabel)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
+        .tint(PaletteChoice.yellowGreen.left)
         .disabled(access.isBusy)
+    }
+
+    private func productDetail(_ item: LevelProduct, product: Product?) -> some View {
+        Text(item.rawValue + " · " + (product?.displayPrice ?? "Unavailable"))
     }
 
     private var buildLabel: String {

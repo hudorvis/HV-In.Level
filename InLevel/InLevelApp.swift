@@ -25,19 +25,18 @@ struct InLevelApp: App {
     }
 
     private var storeView: some View {
-        Group {
+        // Keep the observer alive when the purchase screen switches to the instrument.
+        ZStack {
             if access.status.allowsMeasurements {
                 measurementView
             } else {
                 LevelPurchaseView(access: access)
             }
         }
-        .task { await access.refresh() }
-        .task { await access.loadProducts() }
         .task { await access.observePurchases() }
         .task(id: access.status) { await access.monitorExpiration(for: access.status) }
-        .task(id: phase) {
-            if phase == .active, access.status != .checking { await access.refresh() }
+        .onChange(of: phase, initial: true) { _, next in
+            if next == .active { access.becameActive() }
         }
     }
 

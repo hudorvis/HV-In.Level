@@ -17,6 +17,8 @@ enum LevelChecks {
     }
     static func main() {
         checkAccessPolicy()
+        checkDelivery()
+        checkScreenProjection()
         let name = "inlevel.tests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
@@ -82,6 +84,54 @@ enum LevelChecks {
 
         print("Level, Match and purchase access regression checks passed.")
     }
+    static func checkScreenProjection() {
+        // High side on screen should remain rightward as we rotate onto each edge.
+        let cases: [(ScreenOrientation, ContactPose)] = [
+            (.portrait, .bottom), (.upsideDown, .top), (.landscapeLeft, .right), (.landscapeRight, .left)
+        ]
+        for (orientation, pose) in cases {
+            let reading = LevelMath.level(edge(3, pose), zero: nil, screen: orientation)
+            close(reading.direction?.x, 3)
+            close(reading.direction?.y, 0)
+            let target = LevelMath.match(edge(5.475, pose), reference: edge(5.347, pose), screen: orientation)
+            close(target.valueDegrees, 0.128)
+            close(target.target?.x, 5.347)
+            close(target.live?.x, 5.475)
+        }
+        precondition(LevelMath.slopeText(45) == "+100.00%")
+        precondition(LevelMath.slopeText(-90) == "Vertical")
+        close(LevelMath.shortestAngle(-359.875), 0.125)
+    }
+
+    static func checkDelivery() {
+        precondition(LevelProduct.trial.rawValue == "au.h-v.in.level.trial")
+        precondition(LevelProduct.full.rawValue == "au.h-v.in.level.full")
+        precondition(LevelProduct.trial.accepts(price: 0, nonConsumable: true))
+        precondition(!LevelProduct.trial.accepts(price: 1, nonConsumable: true))
+        precondition(!LevelProduct.trial.accepts(price: 0, nonConsumable: false))
+        precondition(LevelProduct.full.accepts(price: 5, nonConsumable: true))
+        precondition(!LevelProduct.full.accepts(price: 5, nonConsumable: false))
+        precondition(!LevelProduct.full.accepts(price: 0, nonConsumable: true))
+
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let end = start.addingTimeInterval(1_209_600)
+        let active = LevelAccessStatus.ready.delivering(.trial, originalDate: start, now: start)
+        precondition(active == .trial(until: end))
+        precondition(active.delivering(.trial, originalDate: end, now: end) == .expired)
+        precondition(LevelAccessStatus.checking.delivering(.trial, originalDate: start, now: end) == .expired)
+        let statuses: [LevelAccessStatus] = [.checking, .unavailable, .ready, active, .expired, .unlocked]
+        for state in statuses {
+            precondition(state.offersTrial == (state == .ready))
+            precondition(state.canBuyFull == (state == .ready || state == .expired))
+            let paid = state.delivering(.full, originalDate: end, now: end)
+            precondition(paid == .unlocked)
+            precondition(paid.delivering(.trial, originalDate: start, now: end) == .unlocked)
+        }
+        for malformed in ["", ".1", "0", "-1", "1.", "7.beta", "7..2", "1.2.3.4"] {
+            precondition(!LevelAccessStatus.isLegacyPurchase(originalBuild: malformed))
+        }
+    }
+
     static func checkAccessPolicy() {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let end = start.addingTimeInterval(14 * 24 * 60 * 60)

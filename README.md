@@ -7,8 +7,8 @@ In.Level is a universal SwiftUI level, slope and angle-matching tool for iPhone 
 - Xcode project: `InLevel.xcodeproj`
 - Shared scheme: `InLevel`
 - Deployment target: iOS/iPadOS 17.0
-- App Store version: `1.2.1`
-- Revision: `In.Level v26.12.21.01`
+- App Store version: `1.2.2`
+- Revision: `In.Level v26.12.27.01`
 
 The app uses Core Motion for measurements and StoreKit for purchase access. It has no external SDKs, analytics or advertising.
 
@@ -25,7 +25,7 @@ Slope is 100 times the tangent of the displayed angle. In Match this is the slop
 
 ## App Store purchases
 
-Version 1.2 uses two non-consumable products:
+In.Level uses two non-consumable products:
 
 | Product | Product ID | Pricing |
 | --- | --- | --- |
@@ -36,6 +36,14 @@ The free trial starts when StoreKit confirms the trial transaction and runs for 
 
 Submit both products with the app update on the existing app record if they haven’t been approved. Confirm both products are available in the target storefront before releasing the free-download update. Coordinate the download price change to Free with the public release of the approved update. Test the two purchases, restore after reinstall, and the paid-user upgrade path before release.
 
+### Purchase checks before release
+
+- With a fresh sandbox account, check the local price, then select **Start 14-day Trial**. Confirm that the instrument opens on approval. Cancel a separate test purchase and check that the controls work again.
+- Reinstall using the same account. Check that the trial keeps its original end date. The duration is 336 hours, including for TestFlight. Unit tests exercise the exact cutoff.
+- On expiry, verify **Purchase App**, **Restore Purchase** and **Retry App Store**. Purchase the one-time unlock, relaunch, then reinstall and restore. A delayed trial update must preserve permanent access.
+- Check a missing product or offline launch. Restore remains available independently of price lookup. Expand **App Store Details** to compare missing IDs with the Product ID fields in App Store Connect. An existing verified entitlement works without a price.
+- Confirm a prior paid download on a production account. Sandbox app transactions do not establish paid download history.
+
 ## Build
 
 Extract the ZIP at the repository root. Open InLevel.xcodeproj and select the shared InLevel scheme. The Apple Developer App ID description is In Level. Codemagic assigns the build number and runs the measurement and persistence checks before signing.
@@ -44,4 +52,4 @@ GitHub Actions checks pushes and pull requests to `main` by running the regressi
 
 ## App Store screenshots
 
-The GitHub workflow captures five portrait views on each device: Level in degrees, Level in slope, Match, Colours, and Full Screen. Download `In.Level-App-Store-Screenshots` from the workflow run. Upload the 1206 × 2622 JPEGs in the `iPhone` folder to the iPhone 6.1″ or 6.3″ section in App Store Connect. Upload the 2064 × 2752 JPEGs in the `iPad` folder to the iPad 12.9″ or 13″ section.
+For a manual capture, open **Actions → In.Level iOS build → Run workflow** and select **Capture and upload App Store screenshots**. Normal pushes and pull requests skip this step. The workflow captures five portrait views on each device: Level in degrees, Level in slope, Match, Colours, and Full Screen. Download `In.Level-App-Store-Screenshots` from the workflow run. Upload the 1206 × 2622 JPEGs in the `iPhone` folder to the iPhone 6.1″ or 6.3″ section in App Store Connect. Upload the 2064 × 2752 JPEGs in the `iPad` folder to the iPad 12.9″ or 13″ section.

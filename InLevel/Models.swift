@@ -207,8 +207,10 @@ enum LevelAccessStatus: Equatable {
     static let trialDuration: TimeInterval = 14 * 24 * 60 * 60
 
     static func isLegacyPurchase(originalBuild: String) -> Bool {
-        guard let component = originalBuild.split(separator: ".").first,
-              let build = Int(component), build > 0 else { return false }
+        let parts = originalBuild.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...3).contains(parts.count),
+              parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { ("0"..."9").contains($0) } }),
+              let build = Int(parts[0]), build > 0 else { return false }
         return build < firstTrialBuild
     }
 
@@ -221,9 +223,34 @@ enum LevelAccessStatus: Equatable {
     ) -> Self {
         if hasFullAccess || originalPaidPurchase { return .unlocked }
         if let trialStart {
-            let expiration = trialStart.addingTimeInterval(trialDuration)
-            return now < expiration ? .trial(until: expiration) : .expired
+            return Self.ready.delivering(.trial, originalDate: trialStart, now: now)
         }
         return appVerified ? .ready : .unavailable
     }
+}
+
+enum LevelProduct: String, CaseIterable {
+    case trial = "au.h-v.in.level.trial"
+    case full = "au.h-v.in.level.full"
+
+    func accepts(price: Decimal, nonConsumable: Bool) -> Bool {
+        guard nonConsumable else { return false }
+        return self == .trial ? price == .zero : price > .zero
+    }
+}
+
+extension LevelAccessStatus {
+    // An approved purchase can arrive before the next entitlement snapshot.
+    // Process only verified, non-revoked transactions here. Never let a delayed
+    // trial update replace permanent access or extend an existing trial.
+    func delivering(_ product: LevelProduct, originalDate: Date, now: Date) -> Self {
+        if product == .full || self == .unlocked { return .unlocked }
+        if self == .expired { return .expired }
+        var end = originalDate.addingTimeInterval(Self.trialDuration)
+        if case .trial(let existing) = self { end = min(end, existing) }
+        return now < end ? .trial(until: end) : .expired
+    }
+
+    var offersTrial: Bool { self == .ready }
+    var canBuyFull: Bool { self == .ready || self == .expired }
 }
